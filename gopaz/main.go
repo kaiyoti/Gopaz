@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -339,8 +340,14 @@ func cmdEncoders() {
 }
 
 func cmdDevices() {
-	printDeviceSection("CUDA / TensorRT devices (index -> name):", cudaDevices(), "NVIDIA driver (nvcuda.dll) not found")
-	printDeviceSection("DML / DirectML devices (DXGI order):", dmlDevices(), "no DXGI hardware adapters found")
+	cudaDriver := "nvcuda.dll"
+	dmlEmpty := "no DXGI hardware adapters found"
+	if runtime.GOOS != "windows" {
+		cudaDriver = "libcuda.so.1"
+		dmlEmpty = "DirectML is only available on Windows"
+	}
+	printDeviceSection("CUDA / TensorRT devices (index -> name):", cudaDevices(), "NVIDIA driver ("+cudaDriver+") not found")
+	printDeviceSection("DML / DirectML devices (DXGI order):", dmlDevices(), dmlEmpty)
 	printDeviceSection("OpenVINO devices (id -> name):", openVINODevices(), "OpenVINO runtime (ort-dll/openvino) not found")
 }
 
