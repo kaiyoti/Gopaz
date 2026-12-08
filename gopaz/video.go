@@ -86,6 +86,21 @@ type VideoDecoder struct {
 	frames    int
 }
 
+// fpsModeSupported caches whether an ffmpeg binary accepts -fps_mode, which
+// replaced -vsync in newer releases (ffmpeg 5.1+). Builds that dropped -vsync
+// reject it as an unknown option, so the decoder picks the right spelling.
+var fpsModeSupported sync.Map
+
+func supportsFPSMode(ffmpeg string) bool {
+	if v, ok := fpsModeSupported.Load(ffmpeg); ok {
+		return v.(bool)
+	}
+	out, err := exec.Command(ffmpeg, "-hide_banner", "-h", "full").Output()
+	supported := err == nil && bytes.Contains(out, []byte("-fps_mode"))
+	fpsModeSupported.Store(ffmpeg, supported)
+	return supported
+}
+
 // NewVideoDecoder starts ffmpeg and streams rawvideo rgb24 to a stdout pipe.
 // A startFrame or endFrame of -1 leaves that end unbounded.
 func NewVideoDecoder(ffmpeg, path string, w, h int, startFrame, endFrame int, hwaccel string) (*VideoDecoder, error) {
@@ -117,7 +132,11 @@ func NewVideoDecoder(ffmpeg, path string, w, h int, startFrame, endFrame int, hw
 		"-i", path,
 		"-vf", filter)
 	if selecting {
-		args = append(args, "-vsync", "0")
+		if supportsFPSMode(ffmpeg) {
+			args = append(args, "-fps_mode", "passthrough")
+		} else {
+			args = append(args, "-vsync", "0")
+		}
 	}
 	args = append(args, "-f", "rawvideo", "-pix_fmt", "rgb24", "-")
 	cmd := exec.Command(ffmpeg, args...)
