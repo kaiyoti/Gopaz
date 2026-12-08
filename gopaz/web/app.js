@@ -115,7 +115,8 @@ const I18N = {
     "toast.selectPath": "Enter a video path",
     "toast.taskRunning": "A job is running. Wait for it to finish or cancel it.",
     "toast.done": "Processing complete",
-    "toast.dropUnsupported": "The browser cannot read dragged file paths. Use Select video.",
+    "toast.dropUnsupported": "Drop a video file here or click Select video.",
+    "toast.uploading": "Uploading video…",
     "lang.toggle": "Switch language",
     "model.note.proteus": "General enhancement · 6 parameters",
     "model.note.gaia": "High quality upscale · 5-frame temporal",
@@ -250,7 +251,8 @@ const I18N = {
     "toast.selectPath": "请输入视频路径",
     "toast.taskRunning": "任务进行中，完成后才能更换输入",
     "toast.done": "处理完成",
-    "toast.dropUnsupported": "浏览器无法读取拖入文件的路径，请点击「选择视频」",
+    "toast.dropUnsupported": "将视频文件拖到此处，或点击「选择视频」",
+    "toast.uploading": "正在上传视频…",
     "lang.toggle": "切换语言",
     "model.note.proteus": "通用增强 · 6 参数",
     "model.note.gaia": "高质量放大 · 5 帧时序",
@@ -1164,9 +1166,31 @@ async function pickInput() {
     const res = await postJSON("/api/pick/file", {});
     if (res && res.path) await loadInput(res.path);
   } catch (err) {
-    toast(err.message, true);
+    // Servers without a native dialog (Linux) fall back to a browser upload.
+    $("#uploadInput").click();
   } finally {
     state.picking = false;
+  }
+}
+
+async function uploadFile(file) {
+  if (!file) return;
+  if (!state.config) {
+    toast(t("toast.configLoading"), true);
+    return;
+  }
+  if (state.busy) {
+    toast(t("toast.taskRunning"), true);
+    return;
+  }
+  toast(t("toast.uploading"));
+  try {
+    const body = new FormData();
+    body.append("file", file);
+    const res = await fetchJSON("/api/upload", { method: "POST", body });
+    if (res && res.path) await loadInput(res.path);
+  } catch (err) {
+    toast(err.message, true);
   }
 }
 
@@ -1684,6 +1708,11 @@ function bindEvents() {
   $("#pickInputButton").addEventListener("click", pickInput);
   $("#stagePickButton").addEventListener("click", pickInput);
   $("#changeInputButton").addEventListener("click", pickInput);
+  $("#uploadInput").addEventListener("change", async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if (file) await uploadFile(file);
+  });
 
   $("#providerSelect").addEventListener("change", () => selectProvider($("#providerSelect").value));
   $("#deviceSelect").addEventListener("change", () => {
@@ -1859,6 +1888,11 @@ function bindEvents() {
   }
   window.addEventListener("drop", (e) => {
     e.preventDefault();
+    const files = e.dataTransfer && e.dataTransfer.files;
+    if (files && files.length) {
+      uploadFile(files[0]);
+      return;
+    }
     toast(t("toast.dropUnsupported"));
   });
 }

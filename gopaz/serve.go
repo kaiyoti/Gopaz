@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -194,6 +196,7 @@ func newMux() http.Handler {
 	mux.HandleFunc("/api/probe", handleProbe)
 	mux.HandleFunc("/api/pick/file", handlePickFile)
 	mux.HandleFunc("/api/pick/folder", handlePickFolder)
+	mux.HandleFunc("/api/upload", handleUpload)
 	mux.HandleFunc("/api/preview-output", handlePreviewOutput)
 	mux.HandleFunc("/api/media", handleMedia)
 	mux.HandleFunc("/api/jobs", handleCreateJob)
@@ -364,6 +367,63 @@ func handlePickFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, pathResponse{Path: path})
+}
+
+// handleUpload stores a video sent by the browser and returns its local path.
+// It is the file-loading route for platforms without a native dialog.
+func handleUpload(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "no file in upload")
+		return
+	}
+	defer file.Close()
+	dir := uploadDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		writeError(w, http.StatusInternalServerError, "cannot create upload folder: "+err.Error())
+		return
+	}
+	name := filepath.Base(header.Filename)
+	if name == "" || name == "." || name == string(filepath.Separator) {
+		name = "video"
+	}
+	token := make([]byte, 8)
+	if _, err := rand.Read(token); err != nil {
+		writeError(w, http.StatusInternalServerError, "cannot generate upload name")
+		return
+	}
+	dst := filepath.Join(dir, hex.EncodeToString(token)+"-"+name)
+	out, err := os.Create(dst)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "cannot save upload: "+err.Error())
+		return
+	}
+	if _, err := io.Copy(out, file); err != nil {
+		out.Close()
+		os.Remove(dst)
+		writeError(w, http.StatusInternalServerError, "cannot save upload: "+err.Error())
+		return
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(dst)
+		writeError(w, http.StatusInternalServerError, "cannot save upload: "+err.Error())
+		return
+	}
+	allowMediaPath(dst)
+	writeJSON(w, http.StatusOK, pathResponse{Path: dst})
+}
+
+// uploadDir is where browser-uploaded videos are kept.
+func uploadDir() string {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		base = os.TempDir()
+	}
+	return filepath.Join(base, "gopaz", "uploads")
 }
 
 func isPickerCancel(err error) bool {
